@@ -1,0 +1,151 @@
+process.env.NODE_ENV = 'test';
+process.env.JWT_SECRET = 'test-secret-with-at-least-32-characters';
+
+jest.mock('../src/models/User', () => ({
+  findOne: jest.fn(),
+  findById: jest.fn(),
+  create: jest.fn()
+}));
+jest.mock('../src/models/Session', () => ({
+  create: jest.fn(),
+  findOne: jest.fn(),
+  deleteOne: jest.fn()
+}));
+jest.mock('../src/models/ActivityLog', () => ({
+  create: jest.fn()
+}));
+
+const request = require('supertest');
+const app = require('../src/app');
+const User = require('../src/models/User');
+const Session = require('../src/models/Session');
+const ActivityLog = require('../src/models/ActivityLog');
+const jwt = require('jsonwebtoken');
+
+const makeUser = () => ({
+  _id: 'user-123',
+  name: 'Test Member',
+  email: 'member@example.com',
+  phone: '',
+  role: 'user',
+  isActive: true,
+  failedLoginAttempts: 0,
+  lockUntil: null,
+  save: jest.fn().mockResolvedValue(undefined),
+  comparePassword: jest.fn().mockResolvedValue(true)
+});
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  process.env.JWT_SECRET = 'test-secret-with-at-least-32-characters';
+  Session.create.mockResolvedValue({});
+  Session.findOne.mockResolvedValue({ userId: 'user-123' });
+  Session.deleteOne.mockResolvedValue({ deletedCount: 1 });
+  ActivityLog.create.mockResolvedValue({});
+});
+
+describe('authentication flow', () => {
+  test('registration creates a session cookie and protected profile works until logout', async () => {
+    const user = makeUser();
+    User.findOne.mockResolvedValue(null);
+    User.create.mockResolvedValue(user);
+    User.findById.mockResolvedValue(user);
+
+    const registration = await request(app).post('/api/auth/register').send({
+      name: user.name,
+      email: user.email,
+      password: 'Strong!Pass123'
+    });
+
+    expect(registration.status).toBe(201);
+    expect(registration.headers['set-cookie'][0]).toContain('HttpOnly');
+    expect(Session.create).toHaveBeenCalledTimes(1);
+
+    const cookie = registration.headers['set-cookie'][0].split(';')[0];
+    const profile = await request(app).get('/api/auth/me').set('Cookie', cookie);
+    expect(profile.status).toBe(200);
+    expect(profile.body.data.email).toBe(user.email);
+
+    const logout = await request(app).post('/api/auth/logout').set('Cookie', cookie);
+    expect(logout.status).toBe(200);
+    expect(Session.deleteOne).toHaveBeenCalledWith({
+      userId: user._id,
+      tokenHash: expect.any(String)
+    });
+
+    Session.findOne.mockResolvedValue(null);
+    const protectedAfterLogout = await request(app).get('/api/auth/me').set('Cookie', cookie);
+    expect(protectedAfterLogout.status).toBe(401);
+  });
+
+  test('login normalizes email and creates a session cookie', async () => {
+    const user = makeUser();
+    User.findOne.mockReturnValue({ select: jest.fn().mockResolvedValue(user) });
+
+    const response = await request(app).post('/api/auth/login').send({
+      email: 'MEMBER@EXAMPLE.COM',
+      password: 'Strong!Pass123'
+    });
+
+    expect(response.status).toBe(200);
+    expect(User.findOne).toHaveBeenCalledWith({ email: 'member@example.com' });
+    expect(response.headers['set-cookie'][0]).toContain('HttpOnly');
+    expect(Session.create).toHaveBeenCalledTimes(1);
+  });
+
+  test('duplicate registration does not create another user', async () => {
+    User.findOne.mockResolvedValue({ email: 'member@example.com' });
+
+    const response = await request(app).post('/api/auth/register').send({
+      name: 'Test Member',
+      email: 'member@example.com',
+      password: 'Strong!Pass123'
+    });
+
+    expect(response.status).toBe(409);
+    expect(User.create).not.toHaveBeenCalled();
+  });
+
+  test('invalid credentials are rejected', async () => {
+    User.findOne.mockReturnValue({ select: jest.fn().mockResolvedValue(null) });
+
+    const response = await request(app).post('/api/auth/login').send({
+      email: 'missing@example.com',
+      password: 'Strong!Pass123'
+    });
+
+    expect(response.status).toBe(401);
+  });
+
+  test('profile can be updated by its owner', async () => {
+    const user = makeUser();
+    User.findById.mockResolvedValue(user);
+    const token = jwt.sign({ sub: user._id, role: user.role }, process.env.JWT_SECRET);
+
+    const response = await request(app).patch('/api/auth/profile')
+      .set('Cookie', `token=${token}`)
+      .send({ name: 'Updated Member', phone: '5550100' });
+
+    expect(response.status).toBe(200);
+    expect(user.name).toBe('Updated Member');
+    expect(user.phone).toBe('5550100');
+    expect(user.save).toHaveBeenCalledTimes(1);
+  });
+
+  test('normal users cannot access admin APIs', async () => {
+    const user = makeUser();
+    User.findById.mockResolvedValue(user);
+    const token = jwt.sign({ sub: user._id, role: user.role }, process.env.JWT_SECRET);
+
+    const response = await request(app).get('/api/users').set('Cookie', `token=${token}`);
+
+    expect(response.status).toBe(403);
+  });
+
+  test('invalid JWT cookies are rejected', async () => {
+    const response = await request(app).get('/api/auth/me').set('Cookie', 'token=invalid-token');
+
+    expect(response.status).toBe(401);
+    expect(User.findById).not.toHaveBeenCalled();
+  });
+});

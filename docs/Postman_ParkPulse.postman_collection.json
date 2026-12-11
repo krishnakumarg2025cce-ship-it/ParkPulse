@@ -1,0 +1,103 @@
+{
+  "info": {
+    "name": "ParkPulse API",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    { "name": "Health", "request": { "method": "GET", "url": "{{baseUrl}}/health" } },
+    {
+      "name": "Register",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\n  \"name\": \"{{name}}\",\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}" },
+        "url": "{{baseUrl}}/auth/register"
+      }
+    },
+    {
+      "name": "Login",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}" },
+        "url": "{{baseUrl}}/auth/login"
+      }
+    },
+    { "name": "Current session", "request": { "method": "GET", "url": "{{baseUrl}}/auth/me" } },
+    {
+      "name": "Update profile",
+      "request": {
+        "method": "PATCH",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\n  \"name\": \"{{name}}\",\n  \"phone\": \"{{phone}}\"\n}" },
+        "url": "{{baseUrl}}/auth/profile"
+      }
+    },
+    { "name": "Browse locations", "request": { "method": "GET", "url": "{{baseUrl}}/locations" } },
+    { "name": "Location details", "request": { "method": "GET", "url": "{{baseUrl}}/locations/{{locationId}}" } },
+    { "name": "Location spaces", "request": { "method": "GET", "url": "{{baseUrl}}/slots?locationId={{locationId}}" } },
+    {
+      "name": "Add vehicle",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\n  \"plateNumber\": \"{{plateNumber}}\",\n  \"vehicleType\": \"car\"\n}" },
+        "url": "{{baseUrl}}/vehicles"
+      }
+    },
+    { "name": "My vehicles", "request": { "method": "GET", "url": "{{baseUrl}}/vehicles" } },
+    {
+      "name": "Create two-hour booking",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\n  \"locationId\": \"{{locationId}}\",\n  \"slotId\": \"{{slotId}}\",\n  \"vehicleId\": \"{{vehicleId}}\",\n  \"startTime\": \"{{startTime}}\",\n  \"endTime\": \"{{endTime}}\"\n}" },
+        "url": "{{baseUrl}}/bookings"
+      }
+    },
+    { "name": "My bookings", "request": { "method": "GET", "url": "{{baseUrl}}/bookings" } },
+    { "name": "Cancel booking", "request": { "method": "PATCH", "url": "{{baseUrl}}/bookings/{{bookingId}}/cancel" } },
+    { "name": "Admin dashboard", "request": { "method": "GET", "url": "{{baseUrl}}/dashboard" } },
+    { "name": "Admin locations", "request": { "method": "GET", "url": "{{baseUrl}}/admin/locations" } },
+    {
+      "name": "Admin add location",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\n  \"name\": \"{{locationName}}\",\n  \"address\": \"{{address}}\",\n  \"city\": \"{{city}}\",\n  \"totalSlots\": 10,\n  \"hourlyRate\": 25\n}" },
+        "url": "{{baseUrl}}/locations"
+      }
+    },
+    {
+      "name": "Admin add space",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\n  \"locationId\": \"{{locationId}}\",\n  \"slotNumber\": \"{{slotNumber}}\",\n  \"slotType\": \"car\"\n}" },
+        "url": "{{baseUrl}}/slots"
+      }
+    },
+    { "name": "Admin users", "request": { "method": "GET", "url": "{{baseUrl}}/users" } },
+    { "name": "Admin booking records", "request": { "method": "GET", "url": "{{baseUrl}}/bookings" } },
+    { "name": "Admin activity logs", "request": { "method": "GET", "url": "{{baseUrl}}/logs" } },
+    { "name": "Logout", "request": { "method": "POST", "url": "{{baseUrl}}/auth/logout" } }
+  ],
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:5001/api" },
+    { "key": "name", "value": "" },
+    { "key": "email", "value": "" },
+    { "key": "password", "value": "" },
+    { "key": "phone", "value": "" },
+    { "key": "plateNumber", "value": "" },
+    { "key": "locationId", "value": "" },
+    { "key": "slotId", "value": "" },
+    { "key": "vehicleId", "value": "" },
+    { "key": "bookingId", "value": "" },
+    { "key": "startTime", "value": "" },
+    { "key": "endTime", "value": "" },
+    { "key": "locationName", "value": "" },
+    { "key": "address", "value": "" },
+    { "key": "city", "value": "" },
+    { "key": "slotNumber", "value": "" }
+  ]
+}
