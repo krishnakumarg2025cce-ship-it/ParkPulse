@@ -15,15 +15,21 @@ jest.mock('../src/models/Vehicle', () => ({
   findOne: jest.fn()
 }));
 jest.mock('../src/models/ParkingLocation', () => ({
-  findOne: jest.fn()
+  findOne: jest.fn(),
+  findById: jest.fn(),
+  findByIdAndDelete: jest.fn()
 }));
 jest.mock('../src/models/ParkingSlot', () => ({
   findOne: jest.fn(),
   findOneAndUpdate: jest.fn(),
-  findByIdAndUpdate: jest.fn()
+  findById: jest.fn(),
+  findByIdAndDelete: jest.fn(),
+  findByIdAndUpdate: jest.fn(),
+  deleteMany: jest.fn()
 }));
 jest.mock('../src/models/Booking', () => ({
   findOne: jest.fn(),
+  findById: jest.fn(),
   findOneAndUpdate: jest.fn(),
   findByIdAndUpdate: jest.fn(),
   create: jest.fn(),
@@ -57,6 +63,10 @@ const userCookie = () => {
   const token = jwt.sign({ sub: userId, role: 'user' }, process.env.JWT_SECRET);
   return `token=${token}`;
 };
+const adminCookie = () => {
+  const token = jwt.sign({ sub: userId, role: 'admin' }, process.env.JWT_SECRET);
+  return `token=${token}`;
+};
 const makeBookingPayload = () => {
   const startTime = new Date(Date.now() + 60_000);
   return {
@@ -79,6 +89,7 @@ beforeEach(() => {
   Slot.findOneAndUpdate.mockResolvedValue({ _id: slotId, status: 'occupied' });
   Slot.findByIdAndUpdate.mockResolvedValue({});
   Booking.findOne.mockResolvedValue(null);
+  Booking.findById.mockResolvedValue(null);
   Booking.findOneAndUpdate.mockResolvedValue(null);
   Booking.findByIdAndUpdate.mockResolvedValue(null);
   Booking.exists.mockResolvedValue(null);
@@ -181,5 +192,90 @@ describe('booking flow', () => {
 
     expect(response.status).toBe(200);
     expect(Slot.findByIdAndUpdate).toHaveBeenCalledWith(slotId, { status: 'available' });
+  });
+
+  test('location deletion is blocked while active reservations exist', async () => {
+    const admin = { _id: userId, role: 'admin', isActive: true };
+    User.findById.mockResolvedValue(admin);
+    Location.findById.mockResolvedValue({ _id: locationId, name: 'Test Location' });
+    Booking.exists.mockResolvedValue({ _id: 'active-booking' });
+
+    const response = await request(app).delete(`/api/locations/${locationId}`)
+      .set('Cookie', adminCookie());
+
+    expect(response.status).toBe(409);
+    expect(Location.findByIdAndDelete).not.toHaveBeenCalled();
+    expect(Slot.deleteMany).not.toHaveBeenCalled();
+  });
+
+  test('slot deletion is blocked while active reservations exist', async () => {
+    const admin = { _id: userId, role: 'admin', isActive: true };
+    User.findById.mockResolvedValue(admin);
+    Slot.findById.mockResolvedValue({ _id: slotId, locationId });
+    Booking.exists.mockResolvedValue({ _id: 'active-booking' });
+
+    const response = await request(app).delete(`/api/slots/${slotId}`)
+      .set('Cookie', adminCookie());
+
+    expect(response.status).toBe(409);
+    expect(Slot.findByIdAndDelete).not.toHaveBeenCalled();
+  });
+
+  test('a reserved slot cannot be marked available', async () => {
+    const admin = { _id: userId, role: 'admin', isActive: true };
+    User.findById.mockResolvedValue(admin);
+    Slot.findById.mockResolvedValue({ _id: slotId, locationId, status: 'occupied' });
+    Booking.exists.mockResolvedValue({ _id: 'active-booking' });
+
+    const response = await request(app).put(`/api/slots/${slotId}`)
+      .set('Cookie', adminCookie())
+      .send({
+        locationId,
+        slotNumber: 'A-01',
+        slotType: 'car',
+        status: 'available'
+      });
+
+    expect(response.status).toBe(409);
+    expect(response.body.message).toContain('reserved slot');
+    expect(Slot.findByIdAndUpdate).not.toHaveBeenCalled();
+  });
+
+  test('an available slot can still be changed to maintenance', async () => {
+    const admin = { _id: userId, role: 'admin', isActive: true };
+    User.findById.mockResolvedValue(admin);
+    Slot.findById.mockResolvedValue({ _id: slotId, locationId, status: 'available' });
+    Booking.exists.mockResolvedValue(null);
+    Slot.findByIdAndUpdate.mockResolvedValue({ _id: slotId, locationId, status: 'maintenance' });
+
+    const response = await request(app).put(`/api/slots/${slotId}`)
+      .set('Cookie', adminCookie())
+      .send({
+        locationId,
+        slotNumber: 'A-01',
+        slotType: 'car',
+        status: 'maintenance'
+      });
+
+    expect(response.status).toBe(200);
+    expect(Slot.findByIdAndUpdate).toHaveBeenCalled();
+  });
+
+  test('invalid reservation status transitions are rejected', async () => {
+    const admin = { _id: userId, role: 'admin', isActive: true };
+    User.findById.mockResolvedValue(admin);
+    Booking.findById.mockResolvedValue({
+      _id: 'booking-123',
+      slotId,
+      userId,
+      status: 'completed'
+    });
+
+    const response = await request(app).patch('/api/bookings/booking-123/status')
+      .set('Cookie', adminCookie())
+      .send({ status: 'confirmed' });
+
+    expect(response.status).toBe(409);
+    expect(Booking.findByIdAndUpdate).not.toHaveBeenCalled();
   });
 });

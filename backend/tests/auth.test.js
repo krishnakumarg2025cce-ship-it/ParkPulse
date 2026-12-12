@@ -4,6 +4,9 @@ process.env.JWT_SECRET = 'test-secret-with-at-least-32-characters';
 jest.mock('../src/models/User', () => ({
   findOne: jest.fn(),
   findById: jest.fn(),
+  find: jest.fn(),
+  findByIdAndUpdate: jest.fn(),
+  countDocuments: jest.fn(),
   create: jest.fn()
 }));
 jest.mock('../src/models/Session', () => ({
@@ -93,6 +96,36 @@ describe('authentication flow', () => {
     expect(Session.create).toHaveBeenCalledTimes(1);
   });
 
+  test('admin login accepts a stored administrator', async () => {
+    const user = makeUser();
+    user.role = 'admin';
+    User.findOne.mockReturnValue({ select: jest.fn().mockResolvedValue(user) });
+
+    const response = await request(app).post('/api/auth/admin/login').send({
+      email: 'ADMIN@EXAMPLE.COM',
+      password: 'Strong!Pass123'
+    });
+
+    expect(response.status).toBe(200);
+    expect(response.body.data.role).toBe('admin');
+    expect(User.findOne).toHaveBeenCalledWith({ email: 'admin@example.com' });
+    expect(ActivityLog.create).toHaveBeenCalledWith(expect.objectContaining({ action: 'ADMIN_LOGIN' }));
+  });
+
+  test('admin login rejects a normal user account', async () => {
+    const user = makeUser();
+    User.findOne.mockReturnValue({ select: jest.fn().mockResolvedValue(user) });
+
+    const response = await request(app).post('/api/auth/admin/login').send({
+      email: 'member@example.com',
+      password: 'Strong!Pass123'
+    });
+
+    expect(response.status).toBe(401);
+    expect(response.body.message).toBe('Invalid administrator credentials');
+    expect(Session.create).not.toHaveBeenCalled();
+  });
+
   test('duplicate registration does not create another user', async () => {
     User.findOne.mockResolvedValue({ email: 'member@example.com' });
 
@@ -140,6 +173,74 @@ describe('authentication flow', () => {
     const response = await request(app).get('/api/users').set('Cookie', `token=${token}`);
 
     expect(response.status).toBe(403);
+  });
+
+  test('admin login rejects invalid passwords', async () => {
+    const user = makeUser();
+    user.role = 'admin';
+    user.comparePassword.mockResolvedValue(false);
+    User.findOne.mockReturnValue({ select: jest.fn().mockResolvedValue(user) });
+
+    const response = await request(app).post('/api/auth/admin/login').send({
+      email: 'admin@example.com',
+      password: 'WrongPassword123!'
+    });
+
+    expect(response.status).toBe(401);
+    expect(user.failedLoginAttempts).toBe(1);
+    expect(user.save).toHaveBeenCalledTimes(1);
+    expect(Session.create).not.toHaveBeenCalled();
+  });
+
+  test('admin login rejects inactive administrators', async () => {
+    const user = makeUser();
+    user.role = 'admin';
+    user.isActive = false;
+    User.findOne.mockReturnValue({ select: jest.fn().mockResolvedValue(user) });
+
+    const response = await request(app).post('/api/auth/admin/login').send({
+      email: 'admin@example.com',
+      password: 'Strong!Pass123'
+    });
+
+    expect(response.status).toBe(401);
+    expect(Session.create).not.toHaveBeenCalled();
+  });
+
+  test('stored admin role can access admin APIs despite a mismatched JWT role', async () => {
+    const user = makeUser();
+    user.role = 'admin';
+    User.findById.mockResolvedValue(user);
+    User.find.mockReturnValue({
+      select: jest.fn().mockReturnValue({
+        sort: jest.fn().mockReturnValue({
+          skip: jest.fn().mockReturnValue({
+            limit: jest.fn().mockResolvedValue([user])
+          })
+        })
+      })
+    });
+    User.countDocuments.mockResolvedValue(1);
+    const token = jwt.sign({ sub: user._id, role: 'user' }, process.env.JWT_SECRET);
+
+    const response = await request(app).get('/api/users').set('Cookie', `token=${token}`);
+
+    expect(response.status).toBe(200);
+    expect(response.body.data).toHaveLength(1);
+  });
+
+  test('administrators cannot disable their own account', async () => {
+    const admin = makeUser();
+    admin.role = 'admin';
+    User.findById.mockResolvedValue(admin);
+    const token = jwt.sign({ sub: admin._id, role: 'admin' }, process.env.JWT_SECRET);
+
+    const response = await request(app).patch(`/api/users/${admin._id}/status`)
+      .set('Cookie', `token=${token}`)
+      .send({ isActive: false });
+
+    expect(response.status).toBe(409);
+    expect(User.findByIdAndUpdate).not.toHaveBeenCalled();
   });
 
   test('invalid JWT cookies are rejected', async () => {

@@ -9,7 +9,12 @@ const ActivityLog = require('../models/ActivityLog');
 const validate = require('../middleware/validate');
 const { authenticate } = require('../middleware/auth');
 
-const loginLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 5, standardHeaders: true, legacyHeaders: false });
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: process.env.NODE_ENV === 'test' ? 100 : 5,
+  standardHeaders: true,
+  legacyHeaders: false
+});
 const registerSchema = z.object({
   name: z.string().trim().min(2).max(100),
   email: z.string().trim().email().transform(v => v.toLowerCase()),
@@ -72,6 +77,32 @@ router.post('/login', loginLimiter, validate(loginSchema), async (req, res, next
     await Session.create({ userId: user._id, tokenHash: crypto.createHash('sha256').update(token).digest('hex'), expiresAt });
     setSessionCookie(res, token);
     await ActivityLog.create({ actorId: user._id, action: 'USER_LOGIN', ipAddress: req.ip });
+    res.json({ success: true, data: { id: user._id, name: user.name, email: user.email, role: user.role } });
+  } catch (err) { next(err); }
+});
+
+router.post('/admin/login', loginLimiter, validate(loginSchema), async (req, res, next) => {
+  try {
+    const user = await User.findOne({ email: req.body.email }).select('+password');
+    if (!user || !user.isActive || user.role !== 'admin') {
+      return res.status(401).json({ success: false, message: 'Invalid administrator credentials' });
+    }
+    if (user.lockUntil && user.lockUntil > new Date()) return res.status(423).json({ success: false, message: 'Account temporarily locked' });
+    const valid = await user.comparePassword(req.body.password);
+    if (!valid) {
+      user.failedLoginAttempts = (user.failedLoginAttempts || 0) + 1;
+      if (user.failedLoginAttempts >= 5) user.lockUntil = new Date(Date.now() + 15 * 60 * 1000);
+      await user.save();
+      return res.status(401).json({ success: false, message: 'Invalid administrator credentials' });
+    }
+    user.failedLoginAttempts = 0;
+    user.lockUntil = null;
+    await user.save();
+    const token = jwt.sign({ sub: user._id.toString(), role: user.role }, process.env.JWT_SECRET, { expiresIn: process.env.JWT_EXPIRES_IN || '7d' });
+    const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+    await Session.create({ userId: user._id, tokenHash: crypto.createHash('sha256').update(token).digest('hex'), expiresAt });
+    setSessionCookie(res, token);
+    await ActivityLog.create({ actorId: user._id, action: 'ADMIN_LOGIN', ipAddress: req.ip });
     res.json({ success: true, data: { id: user._id, name: user.name, email: user.email, role: user.role } });
   } catch (err) { next(err); }
 });

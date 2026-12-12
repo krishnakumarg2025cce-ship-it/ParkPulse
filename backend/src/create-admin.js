@@ -23,7 +23,11 @@ async function createAdmin() {
   }
 }
 
-createAdmin().catch(err => {
-  console.error(err.message);
-  process.exitCode = 1;
-});
+if (require.main === module) {
+  createAdmin().catch(err => {
+    console.error(err.message);
+    process.exitCode = 1;
+  });
+}
+
+module.exports = createAdmin;
